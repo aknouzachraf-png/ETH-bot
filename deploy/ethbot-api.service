@@ -1,0 +1,15 @@
+[Unit]
+Description=ETH Trading Bot API Server
+After=network.target
+
+[Service]
+Type=simple
+User=achraf
+WorkingDirectory=/home/achraf/ETH-bot
+EnvironmentFile=/home/achraf/ETH-bot/.env
+ExecStart=/home/achraf/ETH-bot/venv/bin/python -m uvicorn api_server:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,5 @@
 """FastAPI backend for the trading bot dashboard."""
+import os
 import sys
 import json
 import asyncio
@@ -7,8 +8,9 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
 
 # Add project root to path
@@ -271,9 +273,41 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Trading Bot API", version="1.0.0", lifespan=lifespan)
 
+# ---------- API Key auth middleware ----------
+
+API_KEY = os.getenv("API_SECRET_KEY", "")
+
+
+class APIKeyMiddleware(BaseHTTPMiddleware):
+    """Reject requests without a valid X-API-Key header (when API_SECRET_KEY is set)."""
+
+    async def dispatch(self, request: Request, call_next):
+        # Skip auth for: health probe, CORS preflight, WebSocket upgrade
+        if (
+            not API_KEY
+            or request.url.path == "/api/health"
+            or request.method == "OPTIONS"
+            or request.headers.get("upgrade", "").lower() == "websocket"
+        ):
+            return await call_next(request)
+
+        key = request.headers.get("x-api-key", "")
+        if key != API_KEY:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": "Invalid or missing API key"}, status_code=401)
+
+        return await call_next(request)
+
+
+app.add_middleware(APIKeyMiddleware)
+
+# ---------- CORS ----------
+
+_cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[o.strip() for o in _cors_origins.split(",")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -1,0 +1,15 @@
+[Unit]
+Description=ETH Trading Bot Service
+After=network.target ethbot-api.service
+
+[Service]
+Type=simple
+User=achraf
+WorkingDirectory=/home/achraf/ETH-bot
+EnvironmentFile=/home/achraf/ETH-bot/.env
+ExecStart=/home/achraf/ETH-bot/venv/bin/python bot_service.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
