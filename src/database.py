@@ -64,6 +64,14 @@ class Database:
             )
         ''')
         
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        ''')
+        
         conn.commit()
         conn.close()
         trading_logger.info("Database initialized successfully")
@@ -173,6 +181,61 @@ class Database:
             trading_logger.info(f"Trade {trade_id} closed with PnL: {pnl}")
         except Exception as e:
             trading_logger.error(f"Error updating trade: {e}")
+        finally:
+            conn.close()
+    
+    def save_setting(self, key, value):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (key, str(value), datetime.now().isoformat())
+            )
+            conn.commit()
+        except Exception as e:
+            trading_logger.error(f"Error saving setting {key}: {e}")
+        finally:
+            conn.close()
+    
+    def load_setting(self, key, default=None):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT value FROM settings WHERE key=?", (key,))
+            row = cursor.fetchone()
+            return row['value'] if row else default
+        except Exception as e:
+            trading_logger.error(f"Error loading setting {key}: {e}")
+            return default
+        finally:
+            conn.close()
+    
+    def load_all_settings(self):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT key, value FROM settings")
+            rows = cursor.fetchall()
+            return {row['key']: row['value'] for row in rows}
+        except Exception as e:
+            trading_logger.error(f"Error loading settings: {e}")
+            return {}
+        finally:
+            conn.close()
+    
+    def save_all_settings(self, settings_dict):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        try:
+            for key, value in settings_dict.items():
+                cursor.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, str(value), datetime.now().isoformat())
+                )
+            conn.commit()
+        except Exception as e:
+            trading_logger.error(f"Error saving settings: {e}")
         finally:
             conn.close()
 

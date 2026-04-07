@@ -3,6 +3,10 @@ pandas
 numpy
 python-dotenv
 requests
+fastapi
+uvicorn[standard]
+websockets
+pydantic
 streamlit
 streamlit-autorefresh
 plotly

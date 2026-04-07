@@ -12,8 +12,13 @@ import {
   Settings,
   Bell,
   Bot,
+  Database,
+  Activity,
+  FlaskConical,
+  LogOut,
 } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { api, createPriceSocket } from "@/lib/api";
 import type { TickerData, BotStatus } from "@/lib/types";
 
@@ -23,6 +28,9 @@ const NAV = [
   { href: "/history", label: "Trade History", icon: History },
   { href: "/performance", label: "Performance", icon: BarChart3 },
   { href: "/risk", label: "Risk Management", icon: ShieldAlert },
+  { href: "/data", label: "Data & Average", icon: Database },
+  { href: "/orderflow", label: "Order Flow", icon: Activity },
+  { href: "/backtest", label: "Backtesting", icon: FlaskConical },
   { href: "/telegram", label: "Telegram Log", icon: Send },
   { href: "/health", label: "System Health", icon: HeartPulse },
   { href: "/settings", label: "Settings", icon: Settings },
@@ -135,6 +143,18 @@ export function Sidebar() {
             Bot {botStatus.running ? "Running" : "Stopped"}
           </span>
         </div>
+
+        {/* Logout */}
+        <button
+          className="flex items-center gap-2 w-full text-sm text-muted hover:text-red transition-colors mt-2"
+          onClick={async () => {
+            await fetch("/api/auth/logout", { method: "POST" });
+            window.location.href = "/login";
+          }}
+        >
+          <LogOut className="w-4 h-4" />
+          Logout
+        </button>
       </div>
     </aside>
   );

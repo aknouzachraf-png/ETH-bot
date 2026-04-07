@@ -39,7 +39,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ side, symbol }),
     }),
+  getPositions: () => fetchAPI<import("./types").Trade[]>("/api/positions"),
+  closePosition: (tradeId: number) =>
+    fetchAPI("/api/close-position/" + tradeId, { method: "POST" }),
   getHeatmap: () => fetchAPI<Record<string, number>>("/api/heatmap"),
+  getQuantAnalysis: () => fetchAPI<import("./types").QuantAnalysis>("/api/quant-analysis"),
+  getOrderFlow: () => fetchAPI<import("./types").OrderFlowData>("/api/orderflow"),
+  runBacktest: (params: { timeframe?: string; days?: number; stop_loss_pct?: number; take_profit_pct?: number; position_size_pct?: number }) =>
+    fetchAPI<import("./types").BacktestResult>("/api/backtest", { method: "POST", body: JSON.stringify(params) }),
+  getIndicators: () => fetchAPI<import("./types").Indicators>("/api/indicators"),
 };
 
 export function createPriceSocket(onMessage: (data: import("./types").TickerData) => void) {

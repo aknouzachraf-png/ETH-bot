@@ -45,12 +45,14 @@ class RiskManager:
         trading_logger.debug(f"Position size calculated: {size:.4f} ETH (Capital: ${capital:.2f})")
         return capital, size
     
-    def calculate_stop_loss(self, entry_price):
-        stop_loss = entry_price * (1 - self.stop_loss_percent)
+    def calculate_stop_loss(self, entry_price, sl_pct=None):
+        pct = sl_pct if sl_pct is not None else self.stop_loss_percent
+        stop_loss = entry_price * (1 - pct)
         return stop_loss
     
-    def calculate_take_profit(self, entry_price):
-        take_profit = entry_price * (1 + self.take_profit_percent)
+    def calculate_take_profit(self, entry_price, tp_pct=None):
+        pct = tp_pct if tp_pct is not None else self.take_profit_percent
+        take_profit = entry_price * (1 + pct)
         return take_profit
     
     def calculate_pnl(self, entry_price, exit_price, size):

@@ -9,26 +9,46 @@ const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 export default function TradingPage() {
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstance = useRef<ReturnType<typeof import("lightweight-charts").createChart> | null>(null);
-  const candleSeriesRef = useRef<unknown>(null);
+  const candleSeriesRef = useRef<ReturnType<ReturnType<typeof import("lightweight-charts").createChart>["addCandlestickSeries"]> | null>(null);
   const [timeframe, setTimeframe] = useState<string>("1h");
   const [livePrice, setLivePrice] = useState<TickerData | null>(null);
+  const [chartLoading, setChartLoading] = useState(true);
+  const [chartError, setChartError] = useState<string | null>(null);
 
   const tradesFetcher = useCallback(() => api.getTrades(20, "closed"), []);
   const { data: trades } = useAutoRefresh(tradesFetcher, 15000);
 
-  // Load chart
+  // Load chart — only depends on timeframe, NOT trades
   useEffect(() => {
     let cancelled = false;
+    let chart: ReturnType<typeof import("lightweight-charts").createChart> | null = null;
+    let ro: ResizeObserver | null = null;
+
+    setChartLoading(true);
+    setChartError(null);
+
     async function init() {
       const mod = await import("lightweight-charts");
       if (cancelled || !chartRef.current) return;
 
+      // Wait for the container to have width (layout ready)
+      let retries = 0;
+      while (chartRef.current.clientWidth === 0 && retries < 20) {
+        await new Promise((r) => setTimeout(r, 50));
+        retries++;
+      }
+      if (cancelled || !chartRef.current) return;
+
       if (chartInstance.current) {
         chartInstance.current.remove();
+        chartInstance.current = null;
+        candleSeriesRef.current = null;
       }
 
-      const chart = mod.createChart(chartRef.current, {
-        width: chartRef.current.clientWidth,
+      const width = chartRef.current.clientWidth || 800;
+
+      chart = mod.createChart(chartRef.current, {
+        width,
         height: 500,
         layout: {
           background: { type: mod.ColorType.Solid, color: "#1e2329" },
@@ -48,6 +68,8 @@ export default function TradingPage() {
       });
       chartInstance.current = chart;
 
+      if (cancelled) return;
+
       const candleSeries = chart.addCandlestickSeries({
         upColor: "#0ecb81",
         downColor: "#f6465d",
@@ -61,6 +83,8 @@ export default function TradingPage() {
       // Fetch OHLCV data
       try {
         const ohlcv = await api.getOHLCV("ETHUSDT", timeframe, 200);
+        if (cancelled || !chart) return;
+
         const chartData = ohlcv.map((c: OHLCV) => ({
           time: (c.time / 1000) as import("lightweight-charts").UTCTimestamp,
           open: c.open,
@@ -108,23 +132,6 @@ export default function TradingPage() {
           ma50Series.setData(ma50Data);
         }
 
-        // Trade markers
-        if (trades && trades.length > 0) {
-          const markers = trades
-            .filter((t: Trade) => t.entry_price)
-            .map((t: Trade) => ({
-              time: (new Date(t.timestamp).getTime() / 1000) as import("lightweight-charts").UTCTimestamp,
-              position: t.side === "buy" ? ("belowBar" as const) : ("aboveBar" as const),
-              color: t.side === "buy" ? "#0ecb81" : "#f6465d",
-              shape: t.side === "buy" ? ("arrowUp" as const) : ("arrowDown" as const),
-              text: `${t.side.toUpperCase()} $${t.entry_price.toFixed(2)}`,
-            }))
-            .sort((a: { time: number }, b: { time: number }) => (a.time as number) - (b.time as number));
-          if (markers.length > 0) {
-            candleSeries.setMarkers(markers);
-          }
-        }
-
         // Volume
         const volumeSeries = chart.addHistogramSeries({
           color: "#26a69a",
@@ -141,25 +148,59 @@ export default function TradingPage() {
             color: c.close >= c.open ? "rgba(14,203,129,0.3)" : "rgba(246,70,93,0.3)",
           }))
         );
+
+        if (!cancelled && chart) chart.timeScale().fitContent();
+        setChartLoading(false);
       } catch (e) {
         console.error("Chart data error:", e);
+        setChartError("Failed to load chart data");
+        setChartLoading(false);
       }
 
-      chart.timeScale().fitContent();
+      if (cancelled || !chart || !chartRef.current) return;
 
-      const ro = new ResizeObserver(() => {
-        if (chartRef.current) {
+      ro = new ResizeObserver(() => {
+        if (chartRef.current && chart) {
           chart.applyOptions({ width: chartRef.current.clientWidth });
         }
       });
       ro.observe(chartRef.current);
-      return () => ro.disconnect();
     }
     init();
     return () => {
       cancelled = true;
+      if (ro) ro.disconnect();
+      if (chart) {
+        chart.remove();
+        chartInstance.current = null;
+        candleSeriesRef.current = null;
+      }
     };
-  }, [timeframe, trades]);
+  }, [timeframe]);
+
+  // Update trade markers separately — no chart recreation
+  useEffect(() => {
+    const cs = candleSeriesRef.current;
+    if (!cs || !trades || trades.length === 0) return;
+
+    const markers = trades
+      .filter((t: Trade) => t.entry_price && (t.side || t.trade_type))
+      .map((t: Trade) => {
+        const side = t.side || t.trade_type || "";
+        return {
+          time: (new Date(t.timestamp).getTime() / 1000) as import("lightweight-charts").UTCTimestamp,
+          position: side === "buy" ? ("belowBar" as const) : ("aboveBar" as const),
+          color: side === "buy" ? "#0ecb81" : "#f6465d",
+          shape: side === "buy" ? ("arrowUp" as const) : ("arrowDown" as const),
+          text: `${side.toUpperCase()} $${t.entry_price.toFixed(2)}`,
+        };
+      })
+      .sort((a: { time: number }, b: { time: number }) => (a.time as number) - (b.time as number));
+
+    if (markers.length > 0) {
+      cs.setMarkers(markers);
+    }
+  }, [trades]);
 
   // Live price WebSocket
   useEffect(() => {
@@ -212,8 +253,18 @@ export default function TradingPage() {
       </div>
 
       {/* Chart */}
-      <div className="bg-card border border-border rounded-xl overflow-hidden">
-        <div ref={chartRef} />
+      <div className="bg-card border border-border rounded-xl overflow-hidden relative" style={{ minHeight: 500 }}>
+        {chartLoading && (
+          <div className="absolute inset-0 flex items-center justify-center z-10 bg-card">
+            <div className="text-muted text-sm">Loading chart...</div>
+          </div>
+        )}
+        {chartError && (
+          <div className="absolute inset-0 flex items-center justify-center z-10 bg-card">
+            <div className="text-red text-sm">{chartError}</div>
+          </div>
+        )}
+        <div ref={chartRef} style={{ minHeight: 500 }} />
       </div>
 
       {/* Legend */}

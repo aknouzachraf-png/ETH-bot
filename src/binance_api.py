@@ -39,6 +39,12 @@ class BinanceAPI:
             })
             self.exchange.enable_demo_trading(True)
             api_logger.info("Binance API client initialized in DEMO mode")
+            # Public exchange for market data (demo API doesn't serve klines/ticker)
+            self.public_exchange = ccxt.binance({
+                'enableRateLimit': True,
+                'options': {'defaultType': 'spot'},
+                'timeout': 30000,
+            })
         else:
             self.exchange = ccxt.binance({
                 'apiKey': self.api_key,
@@ -52,6 +58,10 @@ class BinanceAPI:
                 'rateLimit': 1200
             })
             api_logger.info("Binance API client initialized in LIVE mode")
+
+        # Fallback: if no public_exchange was created, use the main one
+        if not hasattr(self, 'public_exchange'):
+            self.public_exchange = self.exchange
 
         self.calibrate_time()
         api_logger.info("Binance API client initialized")
@@ -79,48 +89,46 @@ class BinanceAPI:
         return False
     
     def get_klines(self, symbol, interval, limit=200):
-        try:
-            if interval == '1h':
-                timeframe = '1h'
-            elif interval == '15m':
-                timeframe = '15m'
-            elif interval == '4h':
-                timeframe = '4h'
-            else:
-                timeframe = '1h'
+        max_retries = 2
+        for attempt in range(max_retries + 1):
+            try:
+                timeframe = interval if interval else '1h'
+                symbol_formatted = symbol.replace('USDT', '/USDT')
+                
+                ohlcv = self.public_exchange.fetch_ohlcv(symbol_formatted, timeframe=timeframe, limit=limit)
+                
+                if not ohlcv:
+                    api_logger.warning(f"No OHLCV data returned for {symbol}")
+                    return None
+                
+                data = []
+                for candle in ohlcv:
+                    data.append({
+                        'time': int(candle[0]),
+                        'open': float(candle[1]),
+                        'high': float(candle[2]),
+                        'low': float(candle[3]),
+                        'close': float(candle[4]),
+                        'volume': float(candle[5])
+                    })
+                
+                df = pd.DataFrame(data)
+                api_logger.debug(f"Fetched {len(df)} candles for {symbol}")
+                return df
             
-            symbol_formatted = symbol.replace('USDT', '/USDT')
-            
-            ohlcv = self.exchange.fetch_ohlcv(symbol_formatted, timeframe=timeframe, limit=limit)
-            
-            if not ohlcv:
-                api_logger.warning(f"No OHLCV data returned for {symbol}")
+            except ccxt.NetworkError as e:
+                if attempt < max_retries:
+                    api_logger.warning(f"Network error fetching klines (attempt {attempt+1}/{max_retries+1}), retrying in 3s...")
+                    time.sleep(3)
+                    continue
+                api_logger.error(f"Network error fetching klines: {e}")
                 return None
-            
-            data = []
-            for candle in ohlcv:
-                data.append({
-                    'time': int(candle[0]),
-                    'open': float(candle[1]),
-                    'high': float(candle[2]),
-                    'low': float(candle[3]),
-                    'close': float(candle[4]),
-                    'volume': float(candle[5])
-                })
-            
-            df = pd.DataFrame(data)
-            api_logger.debug(f"Fetched {len(df)} candles for {symbol}")
-            return df
-        
-        except ccxt.NetworkError as e:
-            api_logger.error(f"Network error fetching klines: {e}")
-            return None
-        except ccxt.ExchangeError as e:
-            api_logger.error(f"Exchange error fetching klines: {str(e)[:200]}")
-            return None
-        except Exception as e:
-            api_logger.error(f"Exception fetching klines: {str(e)[:200]}")
-            return None
+            except ccxt.ExchangeError as e:
+                api_logger.error(f"Exchange error fetching klines: {str(e)[:200]}")
+                return None
+            except Exception as e:
+                api_logger.error(f"Exception fetching klines: {str(e)[:200]}")
+                return None
     
     def get_balance(self):
         try:
@@ -137,29 +145,41 @@ class BinanceAPI:
             return None
     
     def place_order(self, symbol, side, qty, price=None, order_type='market', stop_loss=None, take_profit=None):
-        try:
-            symbol_formatted = symbol.replace('USDT', '/USDT')
+        max_retries = 2
+        for attempt in range(max_retries + 1):
+            try:
+                symbol_formatted = symbol.replace('USDT', '/USDT')
+                
+                params = {}
+                if order_type.lower() == 'limit' and price:
+                    params['price'] = price
+                
+                order = self.exchange.create_order(
+                    symbol_formatted,
+                    order_type.lower(),
+                    side.lower(),
+                    qty,
+                    price,
+                    params
+                )
+                
+                order_id = order['id']
+                api_logger.info(f"Order placed: {side} {qty} {symbol} - Order ID: {order_id}")
+                return order_id
             
-            params = {}
-            if order_type.lower() == 'limit' and price:
-                params['price'] = price
+            except ccxt.ExchangeError as e:
+                error_msg = str(e)
+                # Timestamp / recvWindow error → recalibrate and retry
+                if '-1021' in error_msg and attempt < max_retries:
+                    api_logger.warning(f"Timestamp error (attempt {attempt+1}/{max_retries+1}) — recalibrating...")
+                    self.calibrate_time()
+                    continue
+                api_logger.error(f"Exception placing order: {e}")
+                return None
             
-            order = self.exchange.create_order(
-                symbol_formatted,
-                order_type.lower(),
-                side.lower(),
-                qty,
-                price,
-                params
-            )
-            
-            order_id = order['id']
-            api_logger.info(f"Order placed: {side} {qty} {symbol} - Order ID: {order_id}")
-            return order_id
-        
-        except Exception as e:
-            api_logger.error(f"Exception placing order: {e}")
-            return None
+            except Exception as e:
+                api_logger.error(f"Exception placing order: {e}")
+                return None
     
     def get_open_positions(self):
         try:
@@ -199,13 +219,35 @@ class BinanceAPI:
     def get_current_price(self, symbol):
         try:
             symbol_formatted = symbol.replace('USDT', '/USDT')
-            ticker = self.exchange.fetch_ticker(symbol_formatted)
+            ticker = self.public_exchange.fetch_ticker(symbol_formatted)
             
             price = float(ticker['last'])
             return price
         
         except Exception as e:
             api_logger.error(f"Exception fetching current price: {e}")
+            return None
+    
+    def get_full_balance(self):
+        """Fetch complete balance breakdown from Binance."""
+        try:
+            balance = self.exchange.fetch_balance()
+            
+            assets = {}
+            for currency, info in balance.get('total', {}).items():
+                total = float(info) if isinstance(info, (int, float, str)) else 0
+                if total > 0:
+                    free = float(balance.get('free', {}).get(currency, 0))
+                    used = float(balance.get('used', {}).get(currency, 0))
+                    assets[currency] = {
+                        'total': total,
+                        'free': free,
+                        'used': used,
+                    }
+            
+            return assets
+        except Exception as e:
+            api_logger.error(f"Exception fetching full balance: {e}")
             return None
 
 binance_api = BinanceAPI()

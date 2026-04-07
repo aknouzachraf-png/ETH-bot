@@ -16,7 +16,7 @@ export default function HistoryPage() {
     const rows = trades
       .map(
         (t: Trade) =>
-          `${t.id},${t.symbol},${t.side},${t.entry_price},${t.exit_price ?? ""},${t.size},${t.pnl ?? ""},${t.status},${t.timestamp}`
+          `${t.id},${t.symbol ?? "ETHUSDT"},${t.side ?? t.trade_type ?? ""},${t.entry_price},${t.exit_price ?? ""},${t.size},${t.pnl ?? ""},${t.status},${t.timestamp}`
       )
       .join("\n");
     const blob = new Blob([headers + rows], { type: "text/csv" });
@@ -84,9 +84,9 @@ export default function HistoryPage() {
                   trades.map((t: Trade) => (
                     <tr key={t.id} className="border-b border-border/50 hover:bg-card-hover">
                       <td className="px-4 py-3 font-mono">{t.id}</td>
-                      <td className="px-4 py-3">{t.symbol}</td>
-                      <td className={`px-4 py-3 font-medium ${t.side === "buy" ? "text-green" : "text-red"}`}>
-                        {t.side.toUpperCase()}
+                      <td className="px-4 py-3">{t.symbol ?? "ETHUSDT"}</td>
+                      <td className={`px-4 py-3 font-medium ${(t.side ?? t.trade_type) === "buy" ? "text-green" : "text-red"}`}>
+                        {(t.side ?? t.trade_type ?? "—").toUpperCase()}
                       </td>
                       <td className="px-4 py-3 font-mono">${t.entry_price.toFixed(2)}</td>
                       <td className="px-4 py-3 font-mono">
