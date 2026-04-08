@@ -554,7 +554,7 @@ def get_health():
         pass
 
     # Bot check
-    bot_running, _ = _is_bot_running()
+    bot_running, bot_pid = _is_bot_running()
 
     # Error log
     errors = []
@@ -570,7 +570,7 @@ def get_health():
         "api_latency_ms": round(api_latency, 1),
         "database_connected": db_ok,
         "bot_running": bot_running,
-        "bot_pid": bot_process.pid if bot_running else None,
+        "bot_pid": bot_pid if bot_running else None,
         "uptime": str(datetime.now()),
         "recent_errors": errors[-20:],
     }

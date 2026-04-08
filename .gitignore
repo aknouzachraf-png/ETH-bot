@@ -29,3 +29,5 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+ETH_Trading_Bot_Documentation.pdf
+generate_docs.py
