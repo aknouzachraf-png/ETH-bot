@@ -313,31 +313,37 @@ class TradingEngine:
     def exit_trade(self, price, reason):
         if self.position is None:
             return False
-        
+
+        if hasattr(self, "exit_in_progress") and self.exit_in_progress:
+            trading_logger.warning("Exit already in progress — skipping duplicate SELL")
+            return False
+
+        self.exit_in_progress = True
+
         try:
             entry_price = self.position['entry_price']
             size = self.position['size']
-            
-            # Use actual exchange ETH balance if it's less than stored size
-            # (Binance deducts fees from received asset, so actual < requested)
-            try:
-                balance = binance_api.get_full_balance()
-                if balance:
-                    actual_eth = balance.get('ETH', {}).get('free', 0)
-                    if 0 < actual_eth < size:
-                        trading_logger.info(f"Adjusting sell size: {size:.6f} → {actual_eth:.6f} (exchange balance)")
-                        size = actual_eth
-            except Exception as e:
-                trading_logger.warning(f"Could not fetch exchange balance for sell adjustment: {e}")
-            
-            # Place REAL market sell order on Binance
-            order_id = binance_api.place_order(self.symbol, "sell", size, order_type="market")
-            if order_id is None:
-                trading_logger.error("Exchange SELL order failed — keeping position open, will retry next cycle")
-                alerts.notify_error("SELL order failed on exchange — will retry")
-                return False
-            
-            trading_logger.info(f"Exchange SELL order placed — ID: {order_id}")
+
+            # STEP 1: SYNC WITH EXCHANGE (CRITICAL FIX)
+            balance = binance_api.get_full_balance()
+            current_price = binance_api.get_current_price(self.symbol)
+
+            if balance and current_price:
+                actual_eth = balance.get('ETH', {}).get('free', 0)
+                position_value = actual_eth * current_price
+
+                MIN_ETH = 0.0001
+                MIN_USD = 10
+
+                # If position is basically gone → force close internally
+                if actual_eth < MIN_ETH or position_value < MIN_USD:
+                    trading_logger.warning(
+                        f"Position already CLOSED on exchange (dust): {actual_eth:.6f} ETH ≈ ${position_value:.2f}"
+                    )
+
+                    self.position = None
+                    self.active_timeframe = None
+                    return True
             
             exit_value = price * size
             exit_fee = risk_manager.apply_exit_fee(exit_value)
@@ -365,8 +371,8 @@ class TradingEngine:
                 conn.commit()
             finally:
                 conn.close()
-            
-            # Update in-memory history
+                            balance = binance_api.get_full_balance()
+                            current_price = binance_api.get_current_price(self.symbol)
             for trade in self.trades_history:
                 if (trade['type'] == 'BUY' and trade['entry_price'] == entry_price and 
                     trade['status'] == 'open'):
@@ -378,14 +384,44 @@ class TradingEngine:
             
             alerts.notify_sell(entry_price, price, pnl, pnl_percent, reason)
             trading_logger.info(f"SELL: ${price:.2f} | PnL: ${pnl:.2f} ({pnl_percent:.2f}%) | Reason: {reason}")
+            self.sell_error_sent = False
             
             self.equity_history.append(new_balance)
             
             self.position = None
             self.active_timeframe = None
             # Cooldown: wait 2 minutes after closing before next entry
-            self.trade_cooldown_until = datetime.now() + timedelta(minutes=2)
-            trading_logger.info(f"Trade cooldown until {self.trade_cooldown_until.strftime('%H:%M:%S')}")
+                            order_id = binance_api.place_order(self.symbol, "sell", size, order_type="market")
+
+                            if order_id is None:
+                                trading_logger.error("SELL failed — checking if already closed")
+
+                                balance = binance_api.get_full_balance()
+                                current_price = binance_api.get_current_price(self.symbol)
+
+                                if balance and current_price:
+                                    actual_eth = balance.get('ETH', {}).get('free', 0)
+                                    position_value = actual_eth * current_price
+
+                                    MIN_ETH = 0.0001
+                                    MIN_USD = 10
+
+                                    if actual_eth < MIN_ETH or position_value < MIN_USD:
+                                        trading_logger.warning("Detected position already closed after SELL failure")
+
+                                        self.position = None
+                                        self.active_timeframe = None
+                                        return True
+
+                                # prevent spam (send only once)
+                                if not hasattr(self, "sell_error_sent"):
+                                    self.sell_error_sent = False
+
+                                if not self.sell_error_sent:
+                                    alerts.notify_error("SELL order failed on exchange — will retry")
+                                    self.sell_error_sent = True
+
+                                return False
             return True
         
         except Exception as e:
@@ -460,8 +496,25 @@ class TradingEngine:
                 )
             self.current_vol_data = vol_data
 
+
             # STEP 5: Manage existing position (SL/TP)
             if self.position is not None:
+                # 🔥 GLOBAL SYNC FIX (runs every cycle)
+                balance = binance_api.get_full_balance()
+                current_price = binance_api.get_current_price(self.symbol)
+
+                if balance and current_price:
+                    actual_eth = balance.get('ETH', {}).get('free', 0)
+                    position_value = actual_eth * current_price
+
+                    MIN_ETH = 0.0001
+                    MIN_USD = 10
+
+                    if actual_eth < MIN_ETH or position_value < MIN_USD:
+                        trading_logger.warning("Position desynced — auto-fixing (no ETH on exchange)")
+                        self.position = None
+                        self.active_timeframe = None
+
                 self.manage_position(current_price)
 
                 # Also check sell signal from 1h for early exit

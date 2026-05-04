@@ -15,12 +15,12 @@ from src.binance_api import binance_api
 from src.technical_analysis import ta
 
 
-# ── Timeframe groups ──
+# ── Timeframe groups ── [5M ONLY MODE]
 
-SCALPING_TFS = ["1m", "3m", "5m"]
-INTRADAY_TFS = ["15m", "30m"]
-SWING_TFS = ["1h", "4h"]
-ALL_TIMEFRAMES = SCALPING_TFS + INTRADAY_TFS + SWING_TFS  # 7 total
+SCALPING_TFS = ["5m"]
+INTRADAY_TFS = []
+SWING_TFS = []
+ALL_TIMEFRAMES = ["5m"]  # 5-minute only mode
 
 # ── Dynamic SL / TP per timeframe ──
 
@@ -232,23 +232,10 @@ class MTFScanner:
         return self.analyses
 
     def _update_global_trend(self):
-        """Derive global trend from 1h + 4h timeframes."""
-        htf_trends = []
-        for tf in ("1h", "4h"):
-            a = self.analyses.get(tf)
-            if a:
-                htf_trends.append(a.trend)
-
-        if not htf_trends:
-            self.global_trend = "NEUTRAL"
-        elif all(t == "BULLISH" for t in htf_trends):
-            self.global_trend = "BULLISH"
-        elif all(t == "BEARISH" for t in htf_trends):
-            self.global_trend = "BEARISH"
-        elif "BULLISH" in htf_trends and "BEARISH" not in htf_trends:
-            self.global_trend = "BULLISH"
-        elif "BEARISH" in htf_trends and "BULLISH" not in htf_trends:
-            self.global_trend = "BEARISH"
+        """Derive global trend from 5m timeframe (5m-only mode)."""
+        a = self.analyses.get("5m")
+        if a:
+            self.global_trend = a.trend
         else:
             self.global_trend = "NEUTRAL"
 
@@ -258,42 +245,9 @@ class MTFScanner:
 
     def detect_market_mode(self) -> str:
         """
-        Classify current market as SCALPING / INTRADAY / SWING.
-
-        LOW ATR + narrow BB  → SCALPING  (range-bound, tight moves)
-        HIGH ATR + strong 1h/4h trend → SWING
-        Else → INTRADAY
+        Classify market mode (5m-only: always SCALPING).
         """
-        # Gather ATR% and BB width from multiple TFs
-        atr_pcts = []
-        bb_widths = []
-        for a in self.analyses.values():
-            atr_pcts.append(a.atr_pct)
-            bb_widths.append(a.bb_width)
-
-        if not atr_pcts:
-            self.market_mode = "INTRADAY"
-            return self.market_mode
-
-        avg_atr = np.mean(atr_pcts)
-        avg_bb = np.mean(bb_widths)
-
-        # Check for strong higher-TF trend
-        htf_trend_strong = False
-        for tf in ("1h", "4h"):
-            a = self.analyses.get(tf)
-            if a and a.trend in ("BULLISH", "BEARISH") and a.score >= 3:
-                htf_trend_strong = True
-                break
-
-        # Thresholds (empirically tuned)
-        if avg_atr < 0.3 and avg_bb < 1.5:
-            self.market_mode = "SCALPING"
-        elif (avg_atr > 1.0 or avg_bb > 3.0) and htf_trend_strong:
-            self.market_mode = "SWING"
-        else:
-            self.market_mode = "INTRADAY"
-
+        self.market_mode = "SCALPING"
         return self.market_mode
 
     # ─────────────────────────────────────────────

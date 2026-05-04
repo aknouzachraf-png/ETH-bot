@@ -16,11 +16,11 @@ class Config:
     TRADING_SYMBOL = os.getenv('TRADING_SYMBOL', 'ETHUSDT')
     INITIAL_BALANCE = float(os.getenv('INITIAL_BALANCE', 10000))
     POSITION_SIZE_PERCENT = float(os.getenv('POSITION_SIZE_PERCENT', 0.5))
-    STOP_LOSS_PERCENT = float(os.getenv('STOP_LOSS_PERCENT', 0.03))
-    TAKE_PROFIT_PERCENT = float(os.getenv('TAKE_PROFIT_PERCENT', 0.06))
+    STOP_LOSS_PERCENT = float(os.getenv('STOP_LOSS_PERCENT', 0.01))
+    TAKE_PROFIT_PERCENT = float(os.getenv('TAKE_PROFIT_PERCENT', 0.02))
     DAILY_LOSS_LIMIT_PERCENT = float(os.getenv('DAILY_LOSS_LIMIT_PERCENT', 0.06))
     
-    TIMEFRAME = os.getenv('TIMEFRAME', '1h')
+    TIMEFRAME = os.getenv('TIMEFRAME', '5m')
     DATABASE_PATH = BASE_DIR / os.getenv('DATABASE_PATH', 'data/trading_bot.db')
     LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO')
     
